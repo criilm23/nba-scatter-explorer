@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>NBA Scatter Prototype (Polished)</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0e1117; color: #f3f4f6; display: grid; place-items: center; min-height: 100vh; }
+    .card {
+      position: relative; width: 960px; max-width: 95vw; min-height: 620px;
+      background: #161b22; border: 1px solid #2a313c; border-radius: 14px; overflow: hidden;
+      padding: 20px 24px;
+    }
+    .header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-bottom: 10px; position: relative; z-index: 2;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, button, input[type="search"], label.upload-btn {
+      background: #0e1117; color: #f3f4f6; border: 1px solid #374151;
+      border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+    }
+    input[type="search"] { cursor: text; width: 170px; }
+    label.upload-btn:hover, button:hover, select:hover { border-color: #6b7280; }
+    input[type="file"] { display: none; }
+    .status { font-size: 12px; color: #9ca3af; margin-bottom: 10px; position: relative; z-index: 2; }
+    .backdrop {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      pointer-events: none; z-index: 0;
+    }
+    .backdrop img {
+      max-width: 52%; max-height: 52%; opacity: 0;
+      transform: scale(0.95); transition: opacity 220ms ease, transform 220ms ease;
+    }
+    .backdrop img.active { opacity: 0.14; transform: scale(1); }
+    .plot {
+      position: relative; width: calc(100% - 48px); height: 430px;
+      margin: 10px 8px 26px 40px;
+      border-left: 1px solid #374151; border-bottom: 1px solid #374151; z-index: 1;
+    }
+    .quad-hi {
+      position: absolute; right: 0; top: 0; pointer-events: none; z-index: 0;
+      background: rgba(56, 189, 248, 0.04);
+    }
+    .grid-x, .grid-y, .avg-x, .avg-y, .tick-x, .tick-y, .avg-tag {
+      position: absolute; pointer-events: none; z-index: 0;
+    }
+    .grid-x { top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.06); }
+    .grid-y { left: 0; right: 0; height: 1px; background: rgba(255, 255, 255, 0.06); }
+    .avg-x { top: 0; bottom: 0; width: 1px; border-left: 1px dashed rgba(148, 163, 184, 0.6); }
+    .avg-y { left: 0; right: 0; height: 1px; border-bottom: 1px dashed rgba(148, 163, 184, 0.6); }
+    .avg-tag {
+      font-size: 10px; font-weight: 600; color: #cbd5e1;
+      background: rgba(14, 17, 23, 0.92); border: 1px solid #334155;
+      border-radius: 5px; padding: 2px 6px; z-index: 3; white-space: nowrap;
+    }
+    .tick-x { bottom: -22px; transform: translateX(-50%); font-size: 11px; color: #9ca3af; }
+    .tick-y { left: -38px; transform: translateY(50%); font-size: 11px; color: #9ca3af; }
+    .dot {
+      position: absolute; width: 15px; height: 15px; border-radius: 999px;
+      transform: translate(-50%, 50%); border: 2px solid #fff; cursor: pointer;
+      transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+      z-index: 2;
+    }
+    .dot.dimmed { opacity: 0.22; }
+    .dot.matched { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.35); z-index: 4; }
+    .dot.pinned { box-shadow: 0 0 0 3px #38bdf8, 0 0 0 6px rgba(56, 189, 248, 0.25); z-index: 6; }
+    .dot:hover, .dot.pinned {
+      transform: translate(-50%, calc(50% - 6px)) scale(1.38);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+      z-index: 6;
+    }
+    .dot-label {
+      position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+      white-space: nowrap; font-size: 11px; font-weight: 600; color: #f9fafb;
+      background: rgba(11, 14, 20, 0.92); border: 1px solid #374151; border-radius: 6px;
+      padding: 2px 6px; pointer-events: none; opacity: 0; transition: opacity 150ms ease;
+    }
+    .dot.show-label .dot-label, .dot:hover .dot-label, .dot.pinned .dot-label { opacity: 1; }
+    .tooltip {
+      position: fixed; pointer-events: none; background: #0b0e14; border: 1px solid #3b4252;
+      padding: 8px 12px; border-radius: 8px; font-size: 13px; display: none; z-index: 10;
+    }
+    .axis-label {
+      font-size: 12px; color: #9ca3af; margin-top: 6px; margin-left: 40px;
+      display: flex; justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h3 style="margin: 0;">PPG vs. True Shooting %</h3>
+      <div class="controls">
+        <input type="search" id="searchInput" placeholder="Search player..." />
+        <label class="upload-btn" for="csvInput">Upload CSV</label>
+        <input type="file" id="csvInput" accept=".csv,text/csv" />
+        <select id="teamFilter">
+          <option value="ALL">All Teams</option>
+        </select>
+        <button id="labelModeBtn" type="button">Labels: Hover</button>
+        <button id="resetBtn" type="button">Reset Sample</button>
+      </div>
+    </div>
+    <div class="status" id="status">Showing 14-player default list. Upload CSV, search, or click a dot to pin.</div>
+    <div class="backdrop"><img id="teamLogo" alt="" /></div>
+    <div class="plot" id="plot"></div>
+    <div class="axis-label">
+      <span id="xAxisLabel">X: PPG (auto-scaled)</span>
+      <span id="yAxisLabel">Y: TS% (auto-scaled)</span>
+    </div>
+  </div>
+  <div class="tooltip" id="tip"></div>
+
+  <script>
+    const TEAM_META = {
+      ATL: ["1610612737", "#e03a3e"], BOS: ["1610612738", "#007a33"], BKN: ["1610612751", "#8a8d8f"],
+      CHA: ["1610612766", "#1d1160"], CHI: ["1610612741", "#ce1141"], CLE: ["1610612739", "#860038"],
+      DAL: ["1610612742", "#00538c"], DEN: ["1610612743", "#0e2240"], DET: ["1610612765", "#c8102e"],
+      GSW: ["1610612744", "#1d428a"], HOU: ["1610612745", "#ce1141"], IND: ["1610612754", "#fdbb30"],
+      LAC: ["1610612746", "#c8102e"], LAL: ["1610612747", "#552583"], MEM: ["1610612763", "#5d76a9"],
+      MIA: ["1610612748", "#98002e"], MIL: ["1610612749", "#00471b"], MIN: ["1610612750", "#236192"],
+      NOP: ["1610612740", "#0c2340"], NYK: ["1610612752", "#f58426"], OKC: ["1610612760", "#007ac1"],
+      ORL: ["1610612753", "#0077c0"], PHI: ["1610612755", "#006bb6"], PHX: ["1610612756", "#1d1160"],
+      POR: ["1610612757", "#e03a3e"], SAC: ["1610612758", "#5a2d81"], SAS: ["1610612759", "#c4ced4"],
+      TOR: ["1610612761", "#ce1141"], UTA: ["1610612762", "#002b5c"], WAS: ["1610612764", "#002b5c"]
+    };
+
+    const SAMPLE_PLAYERS = [
+      ["Jayson Tatum", "BOS", 27.6, 61.2],
+      ["Jalen Brunson", "NYK", 25.7, 60.4],
+      ["Austin Reaves", "LAL", 25.7, 62.1],
+      ["Anthony Davis", "WAS", 24.2, 59.5],
+      ["Karl-Anthony Towns", "NYK", 22.0, 63.0],
+      ["Jaylen Brown", "PHI", 19.9, 58.4],
+      ["Zach LaVine", "SAC", 19.7, 60.8],
+      ["Coby White", "CHA", 18.1, 59.1],
+      ["Mikal Bridges", "NYK", 17.5, 58.9],
+      ["Nikola Vucevic", "CHI", 17.0, 60.2],
+      ["Josh Giddey", "CHI", 16.5, 57.6],
+      ["Derrick White", "BOS", 13.8, 61.5],
+      ["OG Anunoby", "NYK", 12.8, 59.8],
+      ["Patrick Williams", "CHI", 6.5, 55.2]
+    ].map(([player, team, ppg, ts]) => {
+      const [id, color] = TEAM_META[team] || ["1610612741", "#60a5fa"];
+      return {
+        player, team, ppg, ts, games: 1, color,
+        logo: `https://cdn.nba.com/logos/nba/${id}/primary/L/logo.svg`
+      };
+    });
+
+    let players = [...SAMPLE_PLAYERS];
+    let showAllLabels = false;
+    let pinnedPlayer = null;
+
+    const plot = document.getElementById("plot");
+    const tip = document.getElementById("tip");
+    const logo = document.getElementById("teamLogo");
+    const filter = document.getElementById("teamFilter");
+    const searchInput = document.getElementById("searchInput");
+    const labelModeBtn = document.getElementById("labelModeBtn");
+    const statusEl = document.getElementById("status");
+    const csvInput = document.getElementById("csvInput");
+    const resetBtn = document.getElementById("resetBtn");
+
+    function detectDelimiter(headerLine) {
+      const commas = (headerLine.match(/,/g) || []).length;
+      const semis = (headerLine.match(/;/g) || []).length;
+      return semis > commas ? ";" : ",";
+    }
+
+    function parseCSVLine(line, delim) {
+      const out = [];
+      let cur = "", q = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') q = !q;
+        else if (ch === delim && !q) { out.push(cur.trim()); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    }
+
+    function num(v) {
+      if (v == null) return NaN;
+      const n = Number(String(v).replace(/[%$]/g, "").replace(",", ".").trim());
+      return Number.isFinite(n) ? n : NaN;
+    }
+
+    function parseGameLogsCSV(rawText) {
+      const text = rawText.replace(/^\uFEFF/, "");
+      const lines = text.split(/\r?\n/).filter(l => l.trim());
+      if (lines.length < 2) throw new Error("CSV has no data rows.");
+
+      const delim = detectDelimiter(lines[0]);
+      const headers = parseCSVLine(lines[0], delim).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+      const findCol = (names) => names.map(n => headers.indexOf(n)).find(i => i !== -1) ?? -1;
+
+      const iPlayer = findCol(["player", "playername", "name"]);
+      const iTeam = findCol(["team", "teamabbreviation", "tm"]);
+      const iPpg = findCol(["ppg", "pts", "points", "avgpts"]);
+      const iTs = findCol(["ts", "tspct", "trueshooting", "trueshootingpct", "fg", "fgpct"]);
+      const iLogo = findCol(["logourl", "logo"]);
+
+      if (iPlayer === -1 || iTeam === -1 || iPpg === -1) {
+        throw new Error(`Found headers: ${headers.join(", ")}. Need Player, Team, and PPG/PTS.`);
+      }
+
+      const grouped = new Map();
+      let skipped = 0;
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCSVLine(lines[i], delim);
+        const player = (cols[iPlayer] || "").replace(/^"|"$/g, "").trim();
+        const team = (cols[iTeam] || "").replace(/^"|"$/g, "").trim().toUpperCase();
+        const ppg = num(cols[iPpg]);
+        let ts = iTs !== -1 ? num(cols[iTs]) : 60;
+        if (Number.isFinite(ts) && ts > 0 && ts <= 1) ts *= 100;
+        if (!player || !team || !Number.isFinite(ppg)) { skipped++; continue; }
+
+        const key = `${player}__${team}`;
+        if (!grouped.has(key)) {
+          grouped.set(key, { player, team, ppgSum: 0, tsSum: 0, count: 0, logo: iLogo !== -1 ? (cols[iLogo] || "").trim() : "" });
+        }
+        const g = grouped.get(key);
+        g.ppgSum += ppg;
+        g.tsSum += Number.isFinite(ts) ? ts : 60;
+        g.count += 1;
+      }
+
+      const rows = Array.from(grouped.values()).map(g => {
+        const meta = TEAM_META[g.team] || ["1610612741", "#60a5fa"];
+        return {
+          player: g.player, team: g.team,
+          ppg: Number((g.ppgSum / g.count).toFixed(1)),
+          ts: Number((g.tsSum / g.count).toFixed(1)),
+          games: g.count, color: meta[1],
+          logo: g.logo || `https://cdn.nba.com/logos/nba/${meta[0]}/primary/L/logo.svg`
+        };
+      });
+      return { rows, skipped };
+    }
+
+    function rebuildTeamFilter() {
+      const prev = filter.value;
+      const teams = Array.from(new Set(players.map(p => p.team))).sort();
+      filter.innerHTML = `<option value="ALL">All Teams (${teams.length})</option>`;
+      teams.forEach(t => {
+        const opt = document.createElement("option");
+        opt.value = t; opt.textContent = t;
+        filter.appendChild(opt);
+      });
+      filter.value = teams.includes(prev) ? prev : "ALL";
+    }
+
+    function clampPct(v) { return Math.max(2, Math.min(98, v)); }
+
+    function render() {
+      plot.innerHTML = "";
+      const selectedTeam = filter.value;
+      const query = searchInput.value.trim().toLowerCase();
+      const rows = selectedTeam === "ALL" ? players : players.filter(p => p.team === selectedTeam);
+      if (!rows.length) { statusEl.textContent = "No rows match the selected team."; return; }
+
+      const xMin = Math.floor(Math.min(...rows.map(r => r.ppg)) - 2);
+      const xMax = Math.ceil(Math.max(...rows.map(r => r.ppg)) + 2);
+      const yMin = Math.floor(Math.min(...rows.map(r => r.ts)) - 3);
+      const yMax = Math.ceil(Math.max(...rows.map(r => r.ts)) + 3);
+
+      const xSpan = Math.max(1, xMax - xMin);
+      const ySpan = Math.max(1, yMax - yMin);
+
+      document.getElementById("xAxisLabel").textContent = `X: PPG (${xMin}–${xMax})`;
+      document.getElementById("yAxisLabel").textContent = `Y: TS% (${yMin}–${yMax}%)`;
+
+      const avgPpg = rows.reduce((s, r) => s + r.ppg, 0) / rows.length;
+      const avgTs = rows.reduce((s, r) => s + r.ts, 0) / rows.length;
+      const avgXPct = clampPct(((avgPpg - xMin) / xSpan) * 100);
+      const avgYPct = clampPct(((avgTs - yMin) / ySpan) * 100);
+
+      const quad = document.createElement("div");
+      quad.className = "quad-hi";
+      quad.style.left = `${avgXPct}%`;
+      quad.style.height = `${avgYPct}%`;
+      plot.appendChild(quad);
+
+      for (let i = 0; i <= 5; i++) {
+        const pct = i * 20;
+        if (i > 0 && i < 5) {
+          const gx = document.createElement("div");
+          gx.className = "grid-x";
+          gx.style.left = `${pct}%`;
+          plot.appendChild(gx);
+
+          const gy = document.createElement("div");
+          gy.className = "grid-y";
+          gy.style.bottom = `${pct}%`;
+          plot.appendChild(gy);
+        }
+
+        const tx = document.createElement("span");
+        tx.className = "tick-x";
+        tx.style.left = `${pct}%`;
+        tx.textContent = (xMin + (xSpan * pct) / 100).toFixed(0);
+        plot.appendChild(tx);
+
+        const ty = document.createElement("span");
+        ty.className = "tick-y";
+        ty.style.bottom = `${pct}%`;
+        ty.textContent = `${(yMin + (ySpan * pct) / 100).toFixed(0)}%`;
+        plot.appendChild(ty);
+      }
+
+      const avgXLine = document.createElement("div");
+      avgXLine.className = "avg-x";
+      avgXLine.style.left = `${avgXPct}%`;
+      plot.appendChild(avgXLine);
+
+      const avgYLine = document.createElement("div");
+      avgYLine.className = "avg-y";
+      avgYLine.style.bottom = `${avgYPct}%`;
+      plot.appendChild(avgYLine);
+
+      const avgXTag = document.createElement("span");
+      avgXTag.className = "avg-tag";
+      avgXTag.style.left = `${avgXPct}%`;
+      avgXTag.style.top = "10px";
+      avgXTag.style.transform = "translateX(-50%)";
+      avgXTag.textContent = `Avg ${avgPpg.toFixed(1)}`;
+      plot.appendChild(avgXTag);
+
+      const avgYTag = document.createElement("span");
+      avgYTag.className = "avg-tag";
+      avgYTag.style.left = "8px";
+      avgYTag.style.bottom = `${avgYPct}%`;
+      avgYTag.style.transform = "translateY(calc(100% + 5px))";
+      avgYTag.textContent = `Avg ${avgTs.toFixed(1)}%`;
+      plot.appendChild(avgYTag);
+
+      let matches = 0;
+      rows.forEach(p => {
+        const isMatch = query && p.player.toLowerCase().includes(query);
+        const isPinned = pinnedPlayer === p.player;
+        if (isMatch) matches++;
+
+        const dot = document.createElement("div");
+        dot.className = "dot";
+        if (query && !isMatch) dot.classList.add("dimmed");
+        if (isMatch) dot.classList.add("matched");
+        if (isPinned) dot.classList.add("pinned");
+        if (showAllLabels || isMatch || isPinned) dot.classList.add("show-label");
+
+        dot.style.background = p.color;
+        dot.style.left = `${clampPct(((p.ppg - xMin) / xSpan) * 100)}%`;
+        dot.style.bottom = `${clampPct(((p.ts - yMin) / ySpan) * 100)}%`;
+
+        const label = document.createElement("span");
+        label.className = "dot-label";
+        label.textContent = p.player;
+        dot.appendChild(label);
+
+        dot.addEventListener("mouseenter", (e) => {
+          if (pinnedPlayer && pinnedPlayer !== p.player) return;
+          logo.src = p.logo; logo.classList.add("active");
+          tip.style.display = "block";
+          tip.innerHTML = `<strong>${p.player}</strong> (${p.team})<br/>PPG: ${p.ppg} · TS%: ${p.ts}%`;
+          moveTip(e);
+        });
+        dot.addEventListener("mousemove", (e) => {
+          if (!pinnedPlayer) moveTip(e);
+        });
+        dot.addEventListener("mouseleave", () => {
+          if (pinnedPlayer) return;
+          logo.classList.remove("active"); tip.style.display = "none";
+        });
+        dot.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (pinnedPlayer === p.player) {
+            pinnedPlayer = null;
+            logo.classList.remove("active");
+            tip.style.display = "none";
+          } else {
+            pinnedPlayer = p.player;
+            logo.src = p.logo; logo.classList.add("active");
+            tip.style.display = "block";
+            tip.innerHTML = `<strong>${p.player}</strong> (${p.team}) · <em>Pinned</em><br/>PPG: ${p.ppg} · TS%: ${p.ts}%`;
+            moveTip(e);
+          }
+          render();
+        });
+        plot.appendChild(dot);
+      });
+
+      if (query) {
+        statusEl.textContent = `${matches} match${matches === 1 ? "" : "es"} for "${searchInput.value.trim()}" across ${rows.length} dots.`;
+      }
+    }
+
+    function moveTip(e) { tip.style.left = `${e.clientX + 14}px`; tip.style.top = `${e.clientY + 14}px`; }
+
+    document.addEventListener("click", () => {
+      if (pinnedPlayer) {
+        pinnedPlayer = null;
+        logo.classList.remove("active");
+        tip.style.display = "none";
+        render();
+      }
+    });
+
+    csvInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const { rows, skipped } = parseGameLogsCSV(await file.text());
+        if (!rows.length) throw new Error("No valid player rows found.");
+        players = rows;
+        pinnedPlayer = null;
+        rebuildTeamFilter();
+        render();
+        statusEl.textContent = `Loaded ${players.length} players from ${file.name}${skipped ? ` (${skipped} rows skipped)` : ""}.`;
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    labelModeBtn.addEventListener("click", () => {
+      showAllLabels = !showAllLabels;
+      labelModeBtn.textContent = showAllLabels ? "Labels: All" : "Labels: Hover";
+      render();
+    });
+
+    resetBtn.addEventListener("click", () => {
+      csvInput.value = "";
+      searchInput.value = "";
+      pinnedPlayer = null;
+      logo.classList.remove("active");
+      tip.style.display = "none";
+      players = [...SAMPLE_PLAYERS];
+      rebuildTeamFilter();
+      render();
+      statusEl.textContent = "Reset to 14-player default list.";
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { searchInput.value = ""; render(); }
+    });
+
+    filter.addEventListener("change", () => { pinnedPlayer = null; render(); });
+    searchInput.addEventListener("input", render);
+    rebuildTeamFilter();
+    render();
+  </script>
+</body>
+</html>
